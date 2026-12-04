@@ -174,5 +174,48 @@ curl -s https://api.kilo.ai/api/gateway/models
 Format ID w konfiguracji: `kilo/<provider>/<model-id>`, np.
 `kilo/openai/gpt-6.2-sol`, `kilo/tencent/hy4-flash`.
 
+## 8. Poziom rozumowania (effort)
+
+Od wersji 0.3.0 wtyczki `opencode-kilo-gateway` modele z bramki Kilo mają warianty
+(`low`…`max`, `none`, `thinking`), czytane z pola `opencode.variants` w odpowiedzi
+`/models`. Wariant wybierasz w interfejsie terminalowym (`ctrl+t`, `/variants`) albo na
+stałe w `opencode.jsonc`: `"model": "kilo/<model>#<wariant>"`. Tak jak same modele,
+wariant ustawia się tylko w `opencode.jsonc`, nigdy w `opencode.json`.
+
+**Pomiar z 2026-12-05.** Ta sama zagadka („Ile jest czterocyfrowych liczb o ściśle
+rosnących cyfrach, których suma wynosi 20?", poprawna odpowiedź 12), jedna próbka na
+poziom. Wartości to tokeny rozumowania:
+
+| Model | Bez wariantu | Z wariantem |
+|---|---|---|
+| `anthropic/claude-sonnet-5.5` | 625 | `low` 0 · `medium` 614 · `high` 589 · `xhigh` 597 · `max` 1487 |
+| `openai/gpt-6.2-sol` | 166 | `low` 130 · `high` 209 · `max` 353 |
+| `openai/gpt-6.1-terra` | 270 | `none` 0 · `high` 330 · `max` 600 |
+| `x-ai/grok-4.7` | 9800 | `low` 2850 · `xhigh` 7311 |
+| `deepseek/deepseek-v4.1-flash-1017` | 0 (odpowiedź błędna) | `none` 0 · `high` 592 · `max` 1147 |
+| `qwen/qwen3.7-flash` | 10719 | `none` 0 (błędna) · `thinking` 14291 |
+| `tencent/hy3` | 1510 | `none` 0 (błędna) · `high` 2733 |
+| `xiaomi/mimo-v2.6-pro` | 1375 | `none` 0 (błędna) · `thinking` 1468 |
+| `amazon/ergo-1.0` | 1708 | `thinking` 1860 (bez różnicy) |
+
+Wnioski:
+
+1. Wyraźnie działają skrajności: `none` i `low` wyłączają lub ograniczają rozumowanie,
+   `max` je zwiększa. Środkowe poziomy Sonneta (`medium`…`xhigh`) nie różniły się od
+   ustawienia domyślnego.
+2. DeepSeek V4.1 Flash bez wariantu w ogóle nie rozumuje i na tym teście odpowiadał
+   błędnie. Agentowi na tym modelu ustaw `#high`. Że ogranicza to zapętlanie, to
+   hipoteza — nie sprawdzona na zadaniu agentowym.
+3. Wariant ustawiaj tylko tam, gdzie pomiar pokazał różnicę. Obecnie na maszynie
+   `opencode.kilocode.json`: `webresearcher` → `kilo/x-ai/grok-4.7#low` (3,4 razy mniej
+   rozumowania) i `reviewer` → `kilo/openai/gpt-6.2-sol#high`. Agent `title` nie
+   wymaga ustawienia: według `core/src/session/context.ts` rdzeń sam wybiera wariant
+   `none`, `minimal` albo `low`, jeśli agent żadnego nie podał.
+4. Pomiar to jedna zagadka i jedna próbka na poziom. Zanim obniżysz poziom agentowi
+   pracującemu na narzędziach, sprawdź to na prawdziwym zadaniu.
+5. Po zmianie sprawdź `opencode debug config | grep -n variant` (nie wypisuj całego
+   dokumentu) oraz `/variants`. Błędna nazwa wariantu wybrana w interfejsie po cichu
+   spada na brak wariantu.
+
 *Krajobraz modeli zmienia się co kilka tygodni. Przed kolejną zmianą zestawu
 zweryfikuj ceny i benchmarki — ten dokument opisuje stan na 2026-11-26.*
