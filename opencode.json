@@ -11,7 +11,7 @@
   },
   "plugins": [
     "@andrzejchm/opencode-anthropic-auth@2.5.0",
-    "@dragenetlabs/opencode-kilo-gateway@0.2.1"
+    "@dragenetlabs/opencode-kilo-gateway@0.3.0"
   ],
   "agents": {
     "architect": {
