@@ -204,8 +204,14 @@ Wnioski:
    `max` je zwiększa. Środkowe poziomy Sonneta (`medium`…`xhigh`) nie różniły się od
    ustawienia domyślnego.
 2. DeepSeek V4.1 Flash bez wariantu w ogóle nie rozumuje i na tym teście odpowiadał
-   błędnie. Agentowi na tym modelu ustaw `#high`. Że ogranicza to zapętlanie, to
-   hipoteza — nie sprawdzona na zadaniu agentowym.
+   błędnie. Agentowi na tym modelu ustaw `#high`; `max` tylko doraźnie (ok. 1,9 razy
+   więcej tokenów rozumowania, a DeepSeek mapuje `medium` i `xhigh` na `high`).
+   Test agentowy z 2026-12-05 (jedno zadanie, 17 wywołań narzędzi, jeden przebieg
+   na wariant): z `#high` bez błędu 400 mimo odsyłania rozumowania przy narzędziach
+   i 15 z 15 poprawnych wyników, bez wariantu 13 z 15. Że `#high` ogranicza
+   zapętlanie w długim kontekście, nie wiadomo — nie sprawdzone. Według dokumentacji
+   DeepSeek przy żądaniach z narzędziami rozumowanie wszystkich poprzednich tur
+   wraca do kontekstu, więc kontekst rośnie szybciej.
 3. Wariant ustawiaj tylko tam, gdzie pomiar pokazał różnicę. Obecnie na maszynie
    `opencode.kilocode.json`: `webresearcher` → `kilo/x-ai/grok-4.7#low` (3,4 razy mniej
    rozumowania) i `reviewer` → `kilo/openai/gpt-6.2-sol#high`. Agent `title` nie
