@@ -43,20 +43,34 @@ touches the network, and logs only session IDs and numbers.
 ## Debounce
 
 After a request the session is disarmed until a step reports usage **below** its threshold
-(compaction worked). If usage never drops (compaction failed), one retry is allowed after a
-5-minute cooldown.
+(compaction worked; that step starts a new arming cycle). If usage never drops, at most
+**one retry** is made per arming cycle, after a 5-minute cooldown. After the retry the session
+stays disarmed until usage drops below the threshold again; one warning
+(`giving up on compaction for <session>: <used> tokens >= limit <limit> after one retry`) is
+logged. Per-session state is kept for at most 500 sessions (least recently seen is dropped).
 
 ## Inert and safe
 
-Missing file → does nothing, silently (so it is harmless on machines without the file).
-Unreadable/invalid file (any bad rule rejects the whole file) → does nothing, one warning on
-stderr. Every error is caught and logged once; a session or tool call is never affected.
+Missing file (ENOENT) → does nothing, silently (so it is harmless on machines without the
+file). Any other read error (EACCES, EISDIR, …), an invalid file (any bad rule rejects the
+whole file) or an empty `SC_THRESHOLDS_FILE` → one warning on stderr (the empty override falls
+back to the default path). Warnings are keyed by stage + message, so a later different failure
+is still logged; at most 50 distinct warnings. Every error is caught; a session or tool call
+is never affected.
 Roll back: delete the file (inert at once, ≤ 60 s) or remove `plugins/session-compaction/`.
+
+## Trust
+
+The thresholds file lives in the agent-writable Jarvis workspace, so any agent can change the
+policy. Impact is low: the worst case is more or fewer compactions (the plugin can only call
+`compact`).
 
 ## Relation to the global `compaction` block
 
-Global auto-compaction (`buffer` `"15%"`) still starts at 85 % of the window. The plugin
-only requests *manual* compactions earlier; thresholds above 85 % are therefore redundant.
+Global auto-compaction (`buffer` `"15%"`, documented floor: at least 16k tokens kept free)
+starts at 85 % of the window only for windows ≥ ~107k tokens; on smaller windows the 16k floor
+makes it start earlier. The plugin only requests *manual* compactions earlier than that;
+thresholds above the automatic one are redundant.
 
 ## Tests
 

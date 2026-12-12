@@ -23,6 +23,8 @@ const CONFIG_TTL_MS = 60_000
 const SESSION_TTL_MS = 60_000
 const MODEL_TTL_MS = 300_000
 const COOLDOWN_MS = 300_000
+const MAX_SESSIONS = 500
+const MAX_WARNINGS = 50
 
 /**
  * Parse one threshold value.
@@ -99,7 +101,7 @@ export function contextTokens(tokens) {
 
 /**
  * Create the plugin. `deps` exist for tests.
- * @param {{now?: () => number, thresholdsFile?: string, log?: (msg: string) => void}} deps overrides
+ * @param {{now?: () => number, thresholdsFile?: string, maxSessions?: number, log?: (msg: string) => void}} deps overrides
  * @returns {{id: string, setup: (ctx: object) => Promise<Function | undefined>}} plugin module
  */
 export function createPlugin(deps = {}) {
@@ -109,14 +111,31 @@ export function createPlugin(deps = {}) {
   async function setup(ctx) {
     if (typeof ctx?.event?.subscribe !== "function" || typeof ctx?.session?.compact !== "function") return undefined
 
+    const maxSessions = deps.maxSessions ?? MAX_SESSIONS
     const warned = new Set()
-    const warnOnce = (msg) => {
-      if (warned.has(msg)) return
-      warned.add(msg)
-      log(msg)
+    let suppressionAnnounced = false
+    /** Log a warning once per (stage, message); at most MAX_WARNINGS distinct ones. */
+    const warnOnce = (stage, msg) => {
+      const key = `${stage}: ${msg}`
+      if (warned.has(key)) return
+      if (warned.size >= MAX_WARNINGS) {
+        if (!suppressionAnnounced) log("further distinct warnings suppressed")
+        suppressionAnnounced = true
+        return
+      }
+      warned.add(key)
+      log(key)
+    }
+    /** Insert/refresh a key and evict the least recently seen entries beyond maxSessions. */
+    const remember = (map, key, value) => {
+      map.delete(key)
+      map.set(key, value)
+      while (map.size > maxSessions) map.delete(map.keys().next().value)
     }
 
-    const file = deps.thresholdsFile ?? process.env.SC_THRESHOLDS_FILE ?? DEFAULT_THRESHOLDS_FILE
+    const fromEnv = process.env.SC_THRESHOLDS_FILE
+    if (deps.thresholdsFile === undefined && fromEnv === "") warnOnce("config", "SC_THRESHOLDS_FILE is set but empty, using the default thresholds file")
+    const file = deps.thresholdsFile ?? (fromEnv ? fromEnv : DEFAULT_THRESHOLDS_FILE)
     let config
     let configAt = -Infinity
     const getConfig = () => {
@@ -126,15 +145,16 @@ export function createPlugin(deps = {}) {
       let text
       try {
         text = fs.readFileSync(file, "utf8")
-      } catch {
-        config = undefined // missing/unreadable -> inert (expected on machines without the file)
+      } catch (err) {
+        config = undefined // inert; a missing file is expected (e.g. on the Mac) and stays silent
+        if (err?.code !== "ENOENT") warnOnce("config-read", `cannot read thresholds file ${file}, plugin inert: ${err?.code ?? err?.message ?? err}`)
         return config
       }
       try {
         config = parseConfig(text)
       } catch (err) {
         config = undefined
-        warnOnce(`thresholds file ${file} is invalid, plugin inert: ${err?.message ?? err}`)
+        warnOnce("config-parse", `thresholds file ${file} is invalid, plugin inert: ${err?.message ?? err}`)
       }
       return config
     }
@@ -147,9 +167,9 @@ export function createPlugin(deps = {}) {
       try {
         info = await ctx.session.get({ sessionID })
       } catch (err) {
-        warnOnce(`session.get failed: ${err?.message ?? err}`)
+        warnOnce("session.get", `failed: ${err?.message ?? err}`)
       }
-      sessionCache.set(sessionID, { at: now(), info })
+      remember(sessionCache, sessionID, { at: now(), info })
       return info
     }
 
@@ -164,14 +184,14 @@ export function createPlugin(deps = {}) {
           models = Array.isArray(listed) ? listed : listed?.data
         } catch (err) {
           models = undefined
-          warnOnce(`model.list failed, percentage thresholds skipped: ${err?.message ?? err}`)
+          warnOnce("model.list", `failed, percentage thresholds skipped: ${err?.message ?? err}`)
         }
       }
-      const found = (models ?? []).find((m) => m?.providerID === model.providerID && (m?.id === model.id || m?.modelID === model.id))
+      const found = (Array.isArray(models) ? models : []).find((m) => m?.providerID === model.providerID && (m?.id === model.id || m?.modelID === model.id))
       return found?.limit?.context
     }
 
-    const states = new Map() // sessionID -> { armed, lastRequestAt }
+    const states = new Map() // sessionID -> { armed, retried, gaveUp, lastRequestAt }
 
     async function handle(event) {
       const data = event?.data
@@ -186,19 +206,32 @@ export function createPlugin(deps = {}) {
       const windowTokens = threshold.kind === "percent" ? await getWindow(info?.model) : undefined
       const limit = limitInTokens(threshold, windowTokens)
       if (limit === undefined) {
-        warnOnce("context window unknown, percentage thresholds skipped for sessions on that model")
+        warnOnce("window", "context window unknown, percentage thresholds skipped for sessions on that model")
         return
       }
 
       const used = contextTokens(data.tokens)
-      const state = states.get(sessionID) ?? { armed: true, lastRequestAt: -Infinity }
-      states.set(sessionID, state)
+      const state = states.get(sessionID) ?? { armed: true, retried: false, gaveUp: false, lastRequestAt: -Infinity }
+      remember(states, sessionID, state)
       if (used < limit) {
-        state.armed = true // usage dropped (compaction worked) -> allow the next request
+        // usage dropped (compaction worked) -> start a new arming cycle
+        state.armed = true
+        state.retried = false
+        state.gaveUp = false
         return
       }
-      const cooledDown = now() - state.lastRequestAt >= COOLDOWN_MS
-      if (!state.armed && !cooledDown) return
+      if (!state.armed) {
+        if (now() - state.lastRequestAt < COOLDOWN_MS) return
+        if (state.retried) {
+          // at most ONE retry per arming cycle; stay disarmed until usage drops below the threshold
+          if (!state.gaveUp) {
+            state.gaveUp = true
+            log(`giving up on compaction for ${sessionID}: ${used} tokens >= limit ${limit} after one retry`)
+          }
+          return
+        }
+        state.retried = true
+      }
 
       state.armed = false
       state.lastRequestAt = now()
@@ -206,7 +239,7 @@ export function createPlugin(deps = {}) {
         await ctx.session.compact({ sessionID })
         log(`requested compaction for ${sessionID}: ${used} tokens >= limit ${limit}`)
       } catch (err) {
-        warnOnce(`session.compact failed: ${err?.message ?? err}`)
+        warnOnce("session.compact", `failed: ${err?.message ?? err}`)
       }
     }
 
@@ -217,11 +250,11 @@ export function createPlugin(deps = {}) {
           try {
             await handle(event)
           } catch (err) {
-            warnOnce(`event handling failed: ${err?.message ?? err}`)
+            warnOnce("event", `handling failed: ${err?.message ?? err}`)
           }
         }
       } catch (err) {
-        if (!controller.signal.aborted) warnOnce(`event stream ended: ${err?.message ?? err}`)
+        if (!controller.signal.aborted) warnOnce("stream", `ended: ${err?.message ?? err}`)
       }
     })()
 

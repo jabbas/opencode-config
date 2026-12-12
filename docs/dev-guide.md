@@ -232,6 +232,19 @@ node scripts/permission-model/replay.mjs                   # replay the audit co
 Replay fixtures (`fixtures/audit-commands*.json`, `expected-decisions.json`, `known-divergences.json`)
 hold real commands and are generated locally / gitignored; tests that need them skip on a fresh clone.
 
+### session-compaction plugin (`plugins/session-compaction/`)
+Dependency-free OpenCode v2 **directory** plugin (`index.js`, auto-discovered like `permission-model`)
+that requests `ctx.session.compact` per session once its context usage (`session.step.ended` tokens)
+reaches a threshold from `/var/lib/jarvis/workspace/jarvis/compaction-thresholds.json` (percent of the
+model window or absolute tokens; first matching rule by `sessionId` / `titleContains`, else `default`).
+Inert without that file (e.g. on the Mac); at most one retry per arming cycle. Schema, debounce and
+trust notes: `plugins/session-compaction/README.md`.
+```bash
+node --test scripts/session-compaction/
+SC_PLUGIN_DIR=$TMPDIR/opencode-maint/sc-dev node --test scripts/session-compaction/   # test a copy
+```
+Saving files under `plugins/` hot-reloads the server — develop on a copy.
+
 ## Code Style Guidelines
 
 ### JavaScript (ES Modules)

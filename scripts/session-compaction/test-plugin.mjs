@@ -26,7 +26,18 @@ const step = (sessionID, total) => ({ type: "session.step.ended", data: { sessio
  * Run a plugin on a fake ctx. `steps` are events or `{ advance: ms }` clock jumps, processed in order.
  * Resolves with what the plugin did.
  */
-async function run({ file, steps, title = "some session", windowTokens = 100_000, sessionGet, modelList, compact } = {}) {
+async function run({ file, steps, title = "some session", windowTokens = 100_000, sessionGet, modelList, compact, maxSessions, env } = {}) {
+  const savedEnv = process.env.SC_THRESHOLDS_FILE
+  if (env !== undefined) process.env.SC_THRESHOLDS_FILE = env
+  try {
+    return await runInner({ file, steps, title, windowTokens, sessionGet, modelList, compact, maxSessions })
+  } finally {
+    if (savedEnv === undefined) delete process.env.SC_THRESHOLDS_FILE
+    else process.env.SC_THRESHOLDS_FILE = savedEnv
+  }
+}
+
+async function runInner({ file, steps, title, windowTokens, sessionGet, modelList, compact, maxSessions }) {
   let clock = 1_000_000
   const compactions = []
   const logs = []
@@ -51,7 +62,7 @@ async function run({ file, steps, title = "some session", windowTokens = 100_000
     },
     model: { list: modelList ?? (async () => [{ providerID: "anthropic", id: "claude", limit: { context: windowTokens, output: 1 } }]) },
   }
-  const plugin = createPlugin({ now: () => clock, thresholdsFile: file, log: (m) => logs.push(m) })
+  const plugin = createPlugin({ now: () => clock, thresholdsFile: file, maxSessions, log: (m) => logs.push(m) })
   const cleanup = await plugin.setup(ctx)
   await done
   await new Promise((r) => setImmediate(r))
@@ -159,28 +170,157 @@ test("a percentage is skipped when the window is unknown; token rules still work
   assert.deepEqual(compactions, [{ sessionID: "tok" }])
 })
 
-test("errors never escape: session.get, model.list and compact failing", async () => {
-  const file = writeThresholds({ default: "50%", rules: [{ match: { sessionId: "x" }, threshold: 10 }] })
-  const failing = await run({
+test("session.get failing: warns once; without a model a percentage cannot be resolved", async () => {
+  const file = writeThresholds({ default: "50%" })
+  const { compactions, logs } = await run({
     file,
     sessionGet: async () => {
       throw new Error("boom")
     },
+    modelList: async () => [], // no model known without session info -> use token threshold instead
+    steps: [step("x", 50), step("y", 99_000)],
+  })
+  // without session info there is no model, so the percentage cannot be resolved
+  assert.equal(compactions.length, 0)
+  assert.equal(logs.filter((l) => l === "session.get: failed: boom").length, 1)
+  assert.ok(logs.includes("window: context window unknown, percentage thresholds skipped for sessions on that model"))
+})
+
+test("session.get failing: a token default still compacts", async () => {
+  const file = writeThresholds({ default: 1000 })
+  const { compactions, logs } = await run({
+    file,
+    sessionGet: async () => {
+      throw new Error("boom")
+    },
+    steps: [step("x", 5000)],
+  })
+  assert.deepEqual(compactions, [{ sessionID: "x" }])
+  assert.deepEqual(logs.filter((l) => l.startsWith("session.get")), ["session.get: failed: boom"])
+})
+
+test("model.list failing: percentage skipped with two specific warnings, no compaction", async () => {
+  const file = writeThresholds({ default: "50%" })
+  const { compactions, logs } = await run({
+    file,
     modelList: async () => {
       throw new Error("boom2")
     },
-    steps: [step("x", 50), step("y", 99_000)],
-    compact: async () => {
-      throw new Error("boom3")
-    },
+    steps: [step("y", 99_000)],
   })
-  assert.ok(failing.logs.length >= 1)
+  assert.equal(compactions.length, 0)
+  assert.ok(logs.includes("model.list: failed, percentage thresholds skipped: boom2"))
+  assert.ok(logs.includes("window: context window unknown, percentage thresholds skipped for sessions on that model"))
 })
 
-test("malformed events are ignored", async () => {
+test("model.list returning garbage is tolerated", async () => {
   const file = writeThresholds({ default: "50%" })
-  const { compactions } = await run({ file, steps: [{}, { data: {} }, { data: { sessionID: 5 } }, step("ok", 60_000)] })
+  const { compactions } = await run({ file, modelList: async () => "nope", steps: [step("y", 99_000)] })
+  assert.equal(compactions.length, 0)
+})
+
+test("compact failing: one attempt, one warning, nothing thrown", async () => {
+  const file = writeThresholds({ default: "50%" })
+  let calls = 0
+  const { logs } = await run({
+    file,
+    compact: async () => {
+      calls++
+      throw new Error("boom3")
+    },
+    steps: [step("z", 60_000), step("z", 61_000)],
+  })
+  assert.equal(calls, 1)
+  assert.deepEqual(logs, ["session.compact: failed: boom3"])
+})
+
+test("a later, different failure is still logged (warnings are keyed by stage)", async () => {
+  const file = writeThresholds({ default: "50%" })
+  const { logs } = await run({
+    file,
+    sessionGet: async ({ sessionID }) => {
+      if (sessionID === "a") throw new Error("same")
+      return { title: "t", model: MODEL }
+    },
+    modelList: async () => {
+      throw new Error("same")
+    },
+    steps: [step("a", 60_000), step("b", 60_000)],
+  })
+  assert.ok(logs.includes("session.get: failed: same"))
+  assert.ok(logs.includes("model.list: failed, percentage thresholds skipped: same"))
+})
+
+test("distinct warnings are capped", async () => {
+  const file = writeThresholds({ default: "50%" })
+  let n = 0
+  const steps = []
+  for (let i = 0; i < 80; i++) steps.push(step(`s${i}`, 60_000))
+  const { logs } = await run({
+    file,
+    sessionGet: async () => {
+      throw new Error(`boom${n++}`)
+    },
+    steps,
+  })
+  assert.ok(logs.length <= 52, `got ${logs.length} log lines`)
+  assert.ok(logs.includes("further distinct warnings suppressed"))
+})
+
+test("malformed events are ignored without any log", async () => {
+  const file = writeThresholds({ default: "50%" })
+  const { compactions, logs } = await run({ file, steps: [{}, { data: {} }, { data: { sessionID: 5 } }, step("ok", 60_000)] })
   assert.equal(compactions.length, 1)
+  assert.ok(!logs.some((l) => l.startsWith("event")), "no 'event: handling failed' warning")
+})
+
+test("retry bound: with usage never dropping there are exactly 2 compactions over many cooldowns", async () => {
+  const file = writeThresholds({ default: "50%" })
+  const steps = []
+  for (let i = 0; i < 10; i++) steps.push(step("s", 60_000 + i), { advance: 301_000 }, step("s", 70_000))
+  const { compactions, logs } = await run({ file, steps })
+  assert.equal(compactions.length, 2)
+  assert.equal(logs.filter((l) => l.startsWith("giving up")).length, 1)
+  assert.match(logs.find((l) => l.startsWith("giving up")), /s: \d+ tokens >= limit 50000/)
+})
+
+test("retry bound resets after usage drops below the threshold", async () => {
+  const file = writeThresholds({ default: "50%" })
+  const { compactions } = await run({
+    file,
+    steps: [step("s", 60_000), { advance: 301_000 }, step("s", 60_000), { advance: 301_000 }, step("s", 60_000), step("s", 1_000), step("s", 60_000)],
+  })
+  assert.equal(compactions.length, 3)
+})
+
+test("an unreadable (non-ENOENT) thresholds file warns once and stays inert", async () => {
+  const dir = fs.mkdtempSync(path.join(base, "dir-")) // a directory -> EISDIR
+  const { compactions, logs } = await run({ file: dir, steps: [step("s", 99_000), { advance: 61_000 }, step("s", 99_000)] })
+  assert.equal(compactions.length, 0)
+  assert.equal(logs.length, 1)
+  assert.match(logs[0], /^config-read: cannot read thresholds file .* plugin inert: EISDIR$/)
+})
+
+test("SC_THRESHOLDS_FILE override is used when no explicit file is given", async () => {
+  const file = writeThresholds({ default: "50%" })
+  const { compactions } = await run({ env: file, steps: [step("s", 60_000)] })
+  assert.equal(compactions.length, 1)
+})
+
+test("an empty SC_THRESHOLDS_FILE warns and falls back to the default path", async () => {
+  // the default path may or may not exist where the tests run, so only the warning is asserted
+  const { logs } = await run({ env: "", steps: [step("s", 99_000)] })
+  assert.ok(logs.some((l) => l.startsWith("config: SC_THRESHOLDS_FILE is set but empty")))
+})
+
+test("per-session state is evicted least-recently-seen first", async () => {
+  const file = writeThresholds({ default: "50%" })
+  // with maxSessions=2, session "a" is forgotten after b and c, so it may compact again
+  const { compactions } = await run({ file, maxSessions: 2, steps: [step("a", 60_000), step("b", 60_000), step("c", 60_000), step("a", 60_000)] })
+  assert.deepEqual(compactions.map((c) => c.sessionID), ["a", "b", "c", "a"])
+  // control: without eviction pressure "a" stays disarmed
+  const control = await run({ file, steps: [step("a", 60_000), step("b", 60_000), step("c", 60_000), step("a", 60_000)] })
+  assert.deepEqual(control.compactions.map((c) => c.sessionID), ["a", "b", "c"])
 })
 
 test("setup does nothing on a context without the needed API (v1 / other)", async () => {
