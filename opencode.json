@@ -12,12 +12,11 @@
   },
   "plugins": [
     "@andrzejchm/opencode-anthropic-auth@2.5.0",
-    "@dragenetlabs/opencode-kilo-gateway@0.2.1"
+    "@dragenetlabs/opencode-kilo-gateway@0.3.0"
   ],
   "agents": {
     "architect": {
       "mode": "all",
-      "model": "anthropic/claude-opus-5-5",
       "permissions": [
         {
           "action": "shell",
@@ -75,6 +74,11 @@
           "resource": "*>*"
         },
         {
+          "action": "browsermcp_browser",
+          "effect": "allow",
+          "resource": "*"
+        },
+        {
           "action": "subagent",
           "effect": "allow",
           "resource": "*"
@@ -118,7 +122,6 @@
     },
     "autopilot": {
       "mode": "primary",
-      "model": "anthropic/claude-sonnet-5-5",
       "permissions": [
         {
           "action": "shell",
@@ -897,6 +900,11 @@
         },
         {
           "action": "grafana-prod_*",
+          "effect": "allow",
+          "resource": "*"
+        },
+        {
+          "action": "browsermcp_browser",
           "effect": "allow",
           "resource": "*"
         },
@@ -3237,6 +3245,11 @@
           "resource": "*"
         },
         {
+          "action": "browsermcp_*",
+          "effect": "allow",
+          "resource": "*"
+        },
+        {
           "action": "subagent",
           "effect": "allow",
           "resource": "*"
@@ -3406,6 +3419,11 @@
     "webresearcher": {
       "mode": "all",
       "permissions": [
+        {
+          "action": "browsermcp_browser",
+          "effect": "allow",
+          "resource": "*"
+        },
         {
           "action": "firecrawl_firecrawl_search",
           "effect": "allow",
@@ -3857,6 +3875,11 @@
     },
     {
       "action": "chrome-devtools_*",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "browsermcp_*",
       "effect": "deny",
       "resource": "*"
     },
@@ -5799,6 +5822,66 @@
       "action": "shell",
       "effect": "allow",
       "resource": "go vet *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "go build *"
+    },
+    {
+      "action": "shell",
+      "effect": "ask",
+      "resource": "go build *-o*"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "go test *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "go mod tidy *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "go mod download *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "go mod why *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "go install *"
+    },
+    {
+      "action": "shell",
+      "effect": "ask",
+      "resource": "go install *-o*"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "go doc *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "go version *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "go list *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "go fmt *"
     },
     {
       "action": "shell",
@@ -11550,6 +11633,14 @@
           "npx",
           "-y",
           "chrome-devtools-mcp@latest"
+        ]
+      },
+      "browsermcp": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "@browsermcp/mcp@2.5.0"
         ]
       },
       "dart-mcp-server": {
