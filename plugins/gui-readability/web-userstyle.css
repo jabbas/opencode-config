@@ -1,0 +1,54 @@
+/*
+ * OpenCode web app readability: the same styles as gui-experimental.cjs, for the
+ * browser, because the web app loads no GUI plugins (only the desktop app does).
+ *
+ * Use as a user stylesheet: Stylus (Chrome, Firefox) or the Safari "Style sheet"
+ * setting. Restrict it to the server's address, for example the URL prefix
+ * "https://jarvis.home:4096" in Stylus, so it does not touch other sites.
+ *
+ * Keep it in step with plugins/gui-readability/gui-experimental.cjs: colours follow
+ * the TUI theme catppuccin-frappe (dark) and catppuccin-latte (light).
+ */
+
+/* Width limit of the conversation column and the composer. The app's own setting
+   (Settings > General > Timeline > Width) tops out at 1000px and sets the
+   --container-session variable that this overrides. "none" removes the limit; use
+   a length such as 1600px to cap it. */
+html:root[data-timeline-width] {
+  --container-session: none;
+}
+
+html:root[data-color-scheme="dark"] {
+  --gr-heading: #ef9f76;
+  --gr-code: #a6d189;
+  --gr-emphasis: #e5c890;
+  --gr-marker: #8caaee;
+}
+
+html:root[data-color-scheme="light"] {
+  --gr-heading: #fe640b;
+  --gr-code: #40a02b;
+  --gr-emphasis: #df8e1d;
+  --gr-marker: #1e66f5;
+}
+
+html:root [data-component="markdown"] :is(h1, h2, h3, h4, h5, h6, strong, b) {
+  color: var(--gr-heading);
+}
+
+html:root [data-component="markdown"] em {
+  color: var(--gr-emphasis);
+}
+
+html:root [data-component="markdown"] li::marker {
+  color: var(--gr-marker);
+}
+
+html:root [data-component="markdown"] :not(pre, a) > code {
+  color: var(--gr-code);
+  --markdown-inline-code-path-color: var(--gr-code);
+}
+
+html:root [data-component="reasoning-part"] [data-component="markdown"] :is(h4, h5, h6, strong, b) {
+  color: inherit;
+}
