@@ -10,7 +10,7 @@
     "buffer": 10000
   },
   "plugins": [
-    "@andrzejchm/opencode-anthropic-auth@2.5.0",
+    "github:jabbas/opencode-anthropic-auth#ed07d9565a9079521a5c7e37f69aef6b90a82607",
     "@dragenetlabs/opencode-kilo-gateway@0.3.0"
   ],
   "agents": {
