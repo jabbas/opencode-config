@@ -3,6 +3,13 @@
 > Safety hard rules (reboot/destructive-command protections) live canonically in
 > `AGENTS.md` ("Global Hard Rules") — loaded via the most robust channel.
 
+## Parallel Work
+
+- Parallel by default: when several tool calls or subagent dispatches do not depend on each other's results, issue them in one step instead of one after another
+- Serialize only when a call needs the output or side effect of an earlier one (install then remove, create then use, read then edit the same file)
+- Independent reads, searches, status checks, and subagent tasks on disjoint files always go together
+- Never run two agents or commands in parallel on the same file, branch, or working tree
+
 ## Filesystem Safety
 
 - NEVER guess, assume, or fabricate filesystem paths — especially usernames in paths like `/Users/<name>/`
